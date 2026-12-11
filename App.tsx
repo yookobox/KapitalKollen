@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Controls } from './components/Controls';
 import { SimulationChart } from './components/SimulationChart';
 import { AIAdvisor } from './components/AIAdvisor';
 import { SimulationParams, SimulationResult, ChartDataPoint } from './types';
 import { Calculator, Hourglass, Calendar, TrendingUp } from 'lucide-react';
+
+const MAX_TOTAL_MONTHS = 960; // Cap simulation chart at 80 years total
 
 const App: React.FC = () => {
   const [params, setParams] = useState<SimulationParams>({
@@ -15,113 +17,104 @@ const App: React.FC = () => {
     yearlyInflation: 2.0,
   });
 
-  const [simulationResult, setSimulationResult] = useState<SimulationResult>({
-    data: [],
-    peakCapital: 0,
-    monthsLasted: 0,
-    totalYears: 0,
-    isInfinite: false,
-    finalCapital: 0,
-  });
+  const simulationResult = useMemo<SimulationResult>(() => {
+    let currentCapital = params.initialCapital;
+    // Effective monthly compounding rates derived from annual percentages
+    const monthlyReturnRate = Math.pow(1 + params.yearlyReturn / 100, 1 / 12) - 1;
+    const monthlyInflationRate = Math.pow(1 + params.yearlyInflation / 100, 1 / 12) - 1;
 
-  // Simulation Logic
-  useEffect(() => {
-    const calculateProjection = () => {
-      let currentCapital = params.initialCapital;
-      const monthlyReturnRate = params.yearlyReturn / 100 / 12;
-      const monthlyInflationRate = params.yearlyInflation / 100 / 12;
-      
-      const data: ChartDataPoint[] = [];
-      let totalMonths = 0;
-      const maxTotalMonths = 960; // Cap at 80 years total for chart readability
-      
-      // Initialize first point
+    const data: ChartDataPoint[] = [];
+    let totalMonths = 0;
+
+    data.push({
+      month: 0,
+      year: 0,
+      capital: Math.round(currentCapital),
+      flow: params.monthlySavings,
+      interest: 0,
+      phase: 'saving',
+    });
+
+    // --- Phase 1: Accumulation (Saving) ---
+    const savingMonths = params.savingsYears * 12;
+
+    for (let i = 0; i < savingMonths; i++) {
+      totalMonths++;
+      const interest = currentCapital * monthlyReturnRate;
+      currentCapital += interest + params.monthlySavings;
+
       data.push({
-        month: 0,
-        year: 0,
-        capital: currentCapital,
+        month: totalMonths,
+        year: Math.floor(totalMonths / 12),
+        capital: Math.round(currentCapital),
         flow: params.monthlySavings,
-        interest: 0,
-        phase: 'saving'
+        interest: Math.round(interest),
+        phase: 'saving',
       });
+    }
 
-      // --- Phase 1: Accumulation (Saving) ---
-      const savingMonths = params.savingsYears * 12;
-      
-      for (let i = 0; i < savingMonths; i++) {
-        totalMonths++;
-        
-        // Interest is added before savings in this simplistic monthly model
-        const interest = currentCapital * monthlyReturnRate;
-        
-        // Add savings
-        currentCapital += interest + params.monthlySavings;
+    const peakCapital = currentCapital;
 
-        data.push({
-          month: totalMonths,
-          year: Math.floor(totalMonths / 12),
-          capital: currentCapital,
-          flow: params.monthlySavings,
-          interest: Math.round(interest),
-          phase: 'saving'
-        });
-      }
+    // Exact real-terms sustainability check at withdrawal start
+    const realMonthlyRate = (1 + monthlyReturnRate) / (1 + monthlyInflationRate) - 1;
+    const realCapitalAtStart = peakCapital / Math.pow(1 + monthlyInflationRate, totalMonths);
+    const isInfinite =
+      params.monthlyWithdrawal <= 0
+        ? peakCapital > 0
+        : realCapitalAtStart > 0 &&
+          realMonthlyRate > 0 &&
+          realCapitalAtStart * realMonthlyRate >= params.monthlyWithdrawal;
 
-      const peakCapital = currentCapital;
+    // --- Phase 2: Decumulation (Withdrawal) ---
+    let currentNominalWithdrawal =
+      params.monthlyWithdrawal * Math.pow(1 + monthlyInflationRate, totalMonths);
 
-      // --- Phase 2: Decumulation (Withdrawal) ---
-      let isInfinite = false;
-      // The withdrawal amount target (in today's money) has been inflating since Month 0
-      // We calculate the nominal withdrawal amount needed at the start of Phase 2
-      let currentNominalWithdrawal = params.monthlyWithdrawal * Math.pow(1 + monthlyInflationRate, totalMonths);
+    while (currentCapital > 0 && totalMonths < MAX_TOTAL_MONTHS) {
+      totalMonths++;
+      const interest = currentCapital * monthlyReturnRate;
+      currentNominalWithdrawal *= 1 + monthlyInflationRate;
+      currentCapital = Math.max(0, currentCapital + interest - currentNominalWithdrawal);
 
-      while (currentCapital > 0 && totalMonths < maxTotalMonths) {
-        totalMonths++;
-        
-        const interest = currentCapital * monthlyReturnRate;
-        
-        // Inflate the withdrawal requirement for this month
-        currentNominalWithdrawal = currentNominalWithdrawal * (1 + monthlyInflationRate);
-        
-        const capitalAfterWithdrawal = currentCapital + interest - currentNominalWithdrawal;
-        
-        currentCapital = Math.max(0, capitalAfterWithdrawal);
-        
-        data.push({
-          month: totalMonths,
-          year: Math.floor(totalMonths / 12),
-          capital: currentCapital,
-          flow: -Math.round(currentNominalWithdrawal),
-          interest: Math.round(interest),
-          phase: 'withdrawing'
-        });
-      }
-
-      // Check for infinite: If we are deep into the future and capital is still higher than peak (or significantly high)
-      if (currentCapital > peakCapital && totalMonths === maxTotalMonths) {
-        isInfinite = true;
-      }
-
-      setSimulationResult({
-        data,
-        peakCapital,
-        monthsLasted: currentCapital > 0 ? maxTotalMonths : totalMonths,
-        totalYears: Math.floor(totalMonths / 12),
-        isInfinite,
-        finalCapital: currentCapital
+      data.push({
+        month: totalMonths,
+        year: Math.floor(totalMonths / 12),
+        capital: Math.round(currentCapital),
+        flow: -Math.round(currentNominalWithdrawal),
+        interest: Math.round(interest),
+        phase: 'withdrawing',
       });
+    }
+
+    const reachedHorizon = !isInfinite && currentCapital > 0 && totalMonths >= MAX_TOTAL_MONTHS;
+
+    return {
+      data,
+      peakCapital,
+      monthsLasted: currentCapital > 0 ? MAX_TOTAL_MONTHS : totalMonths,
+      totalYears: Math.floor(totalMonths / 12),
+      isInfinite,
+      reachedHorizon,
+      finalCapital: currentCapital,
     };
-
-    calculateProjection();
   }, [params]);
 
-  const savingsEndYear = new Date().getFullYear() + params.savingsYears;
-  const withdrawalMonths = Math.max(0, simulationResult.monthsLasted - (params.savingsYears * 12));
+  const now = new Date();
+  const savingsEndYear = now.getFullYear() + params.savingsYears;
+  const withdrawalMonths = Math.max(0, simulationResult.monthsLasted - params.savingsYears * 12);
   const withdrawalYears = Math.floor(withdrawalMonths / 12);
   const withdrawalMonthsRem = withdrawalMonths % 12;
 
+  const endDate = new Date(now.getFullYear(), now.getMonth() + simulationResult.monthsLasted, 1);
+  const endYear = endDate.getFullYear();
+
+  const compactPeakCapital = new Intl.NumberFormat('sv-SE', {
+    notation: 'compact',
+    compactDisplay: 'short',
+    maximumFractionDigits: 1,
+  }).format(simulationResult.peakCapital);
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 font-inter">
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20">
       {/* Header */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-10 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
@@ -129,7 +122,9 @@ const App: React.FC = () => {
             <div className="w-10 h-10 bg-emerald-600 rounded-lg flex items-center justify-center text-white shadow-lg shadow-emerald-200">
               <Calculator size={24} />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-800">Kapital<span className="text-emerald-600">Kollen</span></h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-800">
+              Kapital<span className="text-emerald-600">Kollen</span>
+            </h1>
           </div>
           <div className="hidden md:flex items-center gap-4 text-sm font-medium text-slate-500">
             <span>Simulera sparande & uttag</span>
@@ -138,9 +133,7 @@ const App: React.FC = () => {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          
           {/* Left Column: Controls (4 cols) */}
           <div className="lg:col-span-4 space-y-6">
             <Controls params={params} onChange={setParams} />
@@ -148,15 +141,15 @@ const App: React.FC = () => {
 
           {/* Right Column: Results & AI (8 cols) */}
           <div className="lg:col-span-8 space-y-6">
-            
             {/* KPI Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              
               <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 relative overflow-hidden">
                 <div className="relative z-10">
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Kapital vid start av uttag</p>
+                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    Kapital vid start av uttag
+                  </p>
                   <h3 className="text-2xl font-bold text-slate-800">
-                    {new Intl.NumberFormat('sv-SE', { notation: "compact", compactDisplay: "short" }).format(simulationResult.peakCapital)}
+                    {compactPeakCapital} kr
                   </h3>
                   <p className="text-sm text-emerald-600 font-medium mt-1">
                     År {savingsEndYear}
@@ -167,12 +160,23 @@ const App: React.FC = () => {
 
               <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 relative overflow-hidden">
                 <div className="relative z-10">
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Pengarna räcker</p>
+                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    Pengarna räcker
+                  </p>
                   <h3 className={`text-2xl font-bold ${simulationResult.isInfinite ? 'text-indigo-600' : 'text-slate-800'}`}>
                     {simulationResult.isInfinite ? (
-                      <span className="flex items-center gap-1">För alltid <span className="text-xl">∞</span></span>
+                      <span className="flex items-center gap-1">
+                        För alltid <span className="text-xl">∞</span>
+                      </span>
+                    ) : simulationResult.reachedHorizon ? (
+                      <span>{withdrawalYears}+ år</span>
                     ) : (
-                      <span>{withdrawalYears} år <span className="text-base text-slate-400 font-normal">{withdrawalMonthsRem} mån</span></span>
+                      <span>
+                        {withdrawalYears} år{' '}
+                        <span className="text-base text-slate-400 font-normal">
+                          {withdrawalMonthsRem} mån
+                        </span>
+                      </span>
                     )}
                   </h3>
                   <p className="text-sm text-slate-500 font-medium mt-1">
@@ -184,14 +188,18 @@ const App: React.FC = () => {
 
               <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 relative overflow-hidden">
                 <div className="relative z-10">
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Kapitalet slut</p>
+                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    Kapitalet slut
+                  </p>
                   <h3 className="text-2xl font-bold text-slate-800">
-                    {simulationResult.isInfinite ? 'Aldrig' : (
-                      savingsEndYear + withdrawalYears
-                    )}
+                    {simulationResult.isInfinite
+                      ? 'Aldrig'
+                      : simulationResult.reachedHorizon
+                        ? `Efter ${endYear}`
+                        : endYear}
                   </h3>
                   <p className="text-sm text-slate-500 font-medium mt-1">
-                    Slutdatum
+                    {simulationResult.reachedHorizon ? 'Kvar vid 80-årsgräns' : 'Beräknat slutår'}
                   </p>
                 </div>
                 <Calendar className="absolute right-4 bottom-4 text-purple-50 opacity-50" size={64} />
@@ -213,20 +221,19 @@ const App: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <SimulationChart 
-                data={simulationResult.data} 
-                monthsLasted={simulationResult.monthsLasted}
+              <SimulationChart
+                data={simulationResult.data}
                 isInfinite={simulationResult.isInfinite}
+                reachedHorizon={simulationResult.reachedHorizon}
+                finalCapital={simulationResult.finalCapital}
                 savingsYears={params.savingsYears}
               />
             </div>
 
             {/* AI Advisor */}
             <AIAdvisor params={params} result={simulationResult} />
-            
           </div>
         </div>
-
       </main>
     </div>
   );

@@ -1,9 +1,77 @@
 import express from "express";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 
 const MODEL_NAME = "gemini-4-hydrogen";
+const PLACEHOLDER_KEYS = new Set(["undefined", "null", "placeholder_api_key", "your_api_key"]);
+
+interface ValidatedPayload {
+  params: {
+    initialCapital: number;
+    monthlySavings: number;
+    savingsYears: number;
+    monthlyWithdrawal: number;
+    yearlyReturn: number;
+    yearlyInflation: number;
+  };
+  result: {
+    peakCapital: number;
+    monthsLasted: number;
+    totalYears: number;
+    isInfinite: boolean;
+    reachedHorizon: boolean;
+    finalCapital: number;
+  };
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function validatePayload(body: unknown): ValidatedPayload | null {
+  if (!body || typeof body !== "object") return null;
+  const { params, result } = body as Record<string, unknown>;
+  if (!params || typeof params !== "object" || !result || typeof result !== "object") {
+    return null;
+  }
+  const p = params as Record<string, unknown>;
+  const r = result as Record<string, unknown>;
+
+  if (
+    !isFiniteNumber(p.initialCapital) ||
+    !isFiniteNumber(p.monthlySavings) ||
+    !isFiniteNumber(p.savingsYears) ||
+    !isFiniteNumber(p.monthlyWithdrawal) ||
+    !isFiniteNumber(p.yearlyReturn) ||
+    !isFiniteNumber(p.yearlyInflation) ||
+    !isFiniteNumber(r.peakCapital) ||
+    !isFiniteNumber(r.monthsLasted) ||
+    !isFiniteNumber(r.totalYears) ||
+    !isFiniteNumber(r.finalCapital) ||
+    typeof r.isInfinite !== "boolean"
+  ) {
+    return null;
+  }
+
+  return {
+    params: {
+      initialCapital: p.initialCapital,
+      monthlySavings: p.monthlySavings,
+      savingsYears: p.savingsYears,
+      monthlyWithdrawal: p.monthlyWithdrawal,
+      yearlyReturn: p.yearlyReturn,
+      yearlyInflation: p.yearlyInflation,
+    },
+    result: {
+      peakCapital: r.peakCapital,
+      monthsLasted: r.monthsLasted,
+      totalYears: r.totalYears,
+      isInfinite: r.isInfinite,
+      reachedHorizon: Boolean(r.reachedHorizon),
+      finalCapital: r.finalCapital,
+    },
+  };
+}
 
 function parseGeminiError(error: unknown): { status: number; code: string; message: string } {
   const errObj = error as { status?: number; message?: string; code?: number };
@@ -28,7 +96,7 @@ function parseGeminiError(error: unknown): { status: number; code: string; messa
     apiStatus === "PERMISSION_DENIED" ||
     rawMessage.includes("PERMISSION_DENIED") ||
     rawMessage.includes("API_KEY_INVALID") ||
-    apiStatus === "INVALID_ARGUMENT" && rawMessage.includes("API key")
+    (apiStatus === "INVALID_ARGUMENT" && rawMessage.includes("API key"))
   ) {
     return {
       status: status === 400 ? 400 : 403,
@@ -119,25 +187,26 @@ async function startServer() {
   // API routes FIRST
   app.post("/api/gemini/analyze", async (req, res) => {
     try {
-      const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || "";
-      const apiKey = rawKey.trim().replace(/^["']|["']$/g, "");
-      if (!apiKey) {
-        res.status(500).json({
+      const apiKey = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "");
+      if (!apiKey || PLACEHOLDER_KEYS.has(apiKey.toLowerCase())) {
+        res.status(400).json({
           error:
-            "Ingen Gemini API-nyckel är konfigurerad på servern. Lägg till eller välj en giltig nyckel under Settings > Secrets.",
+            "Ingen giltig Gemini API-nyckel är konfigurerad. Kontrollera eller välj en nyckel under Settings > Secrets.",
           code: "API_KEY_MISSING",
         });
         return;
       }
 
-      const { params, result } = req.body ?? {};
-      if (!params || !result) {
+      const payload = validatePayload(req.body);
+      if (!payload) {
         res.status(400).json({
-          error: "Ogiltig förfrågan: simuleringsparametrar saknas.",
+          error: "Ogiltig förfrågan: simuleringsparametrar saknas eller har fel format.",
           code: "BAD_REQUEST",
         });
         return;
       }
+
+      const { params, result } = payload;
 
       const ai = new GoogleGenAI({
         apiKey,
@@ -148,27 +217,34 @@ async function startServer() {
         },
       });
 
-      const withdrawalDuration = Math.floor(
-        (result.monthsLasted - params.savingsYears * 12) / 12
+      const withdrawalDuration = Math.max(
+        0,
+        Math.floor((result.monthsLasted - params.savingsYears * 12) / 12)
       );
+
+      const durationText = result.isInfinite
+        ? "För evigt (real avkastning täcker uttagen)"
+        : result.reachedHorizon
+          ? `Mer än ${withdrawalDuration} år (kapital finns fortfarande kvar vid 80-årsgränsen)`
+          : `${withdrawalDuration} år efter sparfasen tar slut`;
 
       const prompt = `
         Agera som en erfaren svensk finansiell rådgivare. Analysera följande scenario för en privatperson:
 
         Fas 1: Sparande
-        - Startkapital idag: ${params.initialCapital} kr
-        - Månadssparande: ${params.monthlySavings} kr
+        - Startkapital idag: ${Math.round(params.initialCapital).toLocaleString("sv-SE")} kr
+        - Månadssparande: ${Math.round(params.monthlySavings).toLocaleString("sv-SE")} kr
         - Sparhorisont: ${params.savingsYears} år
-        - Uppskattat kapital vid start av uttag: ${Number(result.peakCapital).toLocaleString("sv-SE")} kr
+        - Uppskattat kapital vid start av uttag: ${Math.round(result.peakCapital).toLocaleString("sv-SE")} kr
 
         Fas 2: Uttag (Pension/Frihet)
-        - Önskat uttag (i dagens penningvärde): ${params.monthlyWithdrawal} kr/mån
-        - Kapitalet räcker i: ${result.isInfinite ? "För evigt (kapitalet växer snabbare än uttagen)" : `${Math.max(0, withdrawalDuration)} år efter sparfasen tar slut`}
-        - Slutkapital: ${Number(result.finalCapital).toLocaleString("sv-SE")} kr
+        - Önskat uttag (i dagens penningvärde): ${Math.round(params.monthlyWithdrawal).toLocaleString("sv-SE")} kr/mån
+        - Kapitalet räcker i: ${durationText}
+        - Slutkapital vid simuleringshorisontens slut: ${Math.round(result.finalCapital).toLocaleString("sv-SE")} kr
 
         Marknad:
-        - Avkastning: ${params.yearlyReturn}%
-        - Inflation: ${params.yearlyInflation}%
+        - Effektiv årlig avkastning: ${params.yearlyReturn}%
+        - Årlig inflation: ${params.yearlyInflation}%
 
         Ge en analys på svenska.
         1. Är detta en hållbar plan?
@@ -191,7 +267,11 @@ async function startServer() {
       }
     } catch (error) {
       const parsed = parseGeminiError(error);
-      console.error(`Gemini API error [${parsed.code}]:`, parsed.message);
+      if (parsed.status >= 500) {
+        console.error(`Gemini API error [${parsed.code}]:`, parsed.message);
+      } else {
+        console.warn(`Gemini API warning [${parsed.code}]:`, parsed.message);
+      }
       res.status(parsed.status).json({
         error: parsed.message,
         code: parsed.code,
@@ -199,8 +279,9 @@ async function startServer() {
     }
   });
 
-  // Vite middleware for development
+  // Vite middleware for development (dynamically imported so production doesn't require devDependencies)
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: "spa",
@@ -209,7 +290,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (_req, res) => {
+    app.get("/{*splat}", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

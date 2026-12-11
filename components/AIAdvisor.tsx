@@ -10,15 +10,21 @@ interface AIAdvisorProps {
 
 export const AIAdvisor: React.FC<AIAdvisorProps> = ({ params, result }) => {
   const [analysis, setAnalysis] = useState<AIAnalysisResponse | null>(null);
+  const [analyzedKey, setAnalyzedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const currentParamsKey = JSON.stringify(params);
+  const isStale = analysis !== null && analyzedKey !== null && analyzedKey !== currentParamsKey;
+
   const handleAnalyze = async () => {
+    const requestKey = currentParamsKey;
     setLoading(true);
     setError(null);
     try {
       const response = await analyzeScenario(params, result);
       setAnalysis(response);
+      setAnalyzedKey(requestKey);
     } catch (err) {
       const message =
         err instanceof Error && err.message
@@ -100,7 +106,19 @@ export const AIAdvisor: React.FC<AIAdvisorProps> = ({ params, result }) => {
       )}
 
       {analysis && !loading && (
-        <div className="animate-fade-in space-y-6">
+        <div className="space-y-6">
+          {isStale && (
+            <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center justify-between gap-3">
+              <span>Du har ändrat dina förutsättningar sedan den senaste analysen.</span>
+              <button
+                onClick={handleAnalyze}
+                className="font-semibold underline whitespace-nowrap hover:text-amber-900"
+              >
+                Uppdatera
+              </button>
+            </div>
+          )}
+
           <div className={`p-4 rounded-xl border flex items-start gap-4 ${getRiskColor(analysis.riskLevel)}`}>
             <div className="mt-1">{getRiskIcon(analysis.riskLevel)}</div>
             <div>

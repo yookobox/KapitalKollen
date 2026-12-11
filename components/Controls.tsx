@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { SimulationParams } from '../types';
 import { Coins, TrendingUp, Wallet, ArrowDownCircle, PiggyBank, CalendarClock } from 'lucide-react';
 
@@ -31,28 +31,32 @@ const SliderInput = ({
   colorClass?: string;
   bgClass?: string;
   accentClass?: string;
-}) => (
-  <div className="mb-5">
-    <div className="flex justify-between items-center mb-2">
-      <div className="flex items-center gap-2 text-slate-700 font-medium text-sm">
-        <Icon size={16} className={colorClass} />
-        <label>{label}</label>
+}) => {
+  const inputId = useId();
+  return (
+    <div className="mb-5">
+      <div className="flex justify-between items-center mb-2">
+        <div className="flex items-center gap-2 text-slate-700 font-medium text-sm">
+          <Icon size={16} className={colorClass} />
+          <label htmlFor={inputId}>{label}</label>
+        </div>
+        <span className={`${colorClass} font-bold ${bgClass} px-2 py-0.5 rounded-md text-xs`}>
+          {value.toLocaleString('sv-SE')} {unit}
+        </span>
       </div>
-      <span className={`${colorClass} font-bold ${bgClass} px-2 py-0.5 rounded-md text-xs`}>
-        {value.toLocaleString('sv-SE')} {unit}
-      </span>
+      <input
+        id={inputId}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className={`w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer ${accentClass} transition-all`}
+      />
     </div>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className={`w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer ${accentClass} transition-all`}
-    />
-  </div>
-);
+  );
+};
 
 export const Controls: React.FC<ControlsProps> = ({ params, onChange }) => {
   const handleChange = (key: keyof SimulationParams, value: number) => {

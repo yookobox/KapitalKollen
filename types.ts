@@ -22,8 +22,11 @@ export interface SimulationResult {
   monthsLasted: number;
   totalYears: number;
   isInfinite: boolean;
+  reachedHorizon: boolean;
   finalCapital: number;
 }
+
+export type SimulationSummary = Omit<SimulationResult, 'data'>;
 
 export interface AIAnalysisResponse {
   analysis: string;
