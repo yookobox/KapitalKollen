@@ -1,0 +1,6 @@
+{
+  "name": "KapitalKollen",
+  "description": "En interaktiv kalkylator för att visualisera hur länge ditt sparkapital räcker givet uttag, avkastning och inflation, med AI-driven finansiell analys.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
