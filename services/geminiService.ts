@@ -21,7 +21,7 @@ export const analyzeScenario = async (
 ): Promise<AIAnalysisResponse> => {
   const apiKey = getStoredApiKey();
   if (!apiKey) {
-    throw new Error('Lägg in din Gemini API-nyckel i inställningarna för AI Rådgivare.');
+    throw new Error('Lägg in din Gemini API-nyckel ovanför för att köra AI-analysen.');
   }
 
   const summary: SimulationSummary = {
@@ -37,7 +37,7 @@ export const analyzeScenario = async (
 
   const response = await ai.models.generateContent({
     model: 'gemini-2.5-flash',
-    contents: `Analysera detta kapitalscenario på svenska och ge konkreta rekommendationer.
+    contents: `Analysera detta kapitalscenario på svenska, bedöm risknivån (Låg, Medel eller Hög) och ge konkreta rekommendationer.
 Parametrar: ${JSON.stringify(params)}
 Sammanfattning av resultat: ${JSON.stringify(summary)}`,
     config: {
@@ -45,6 +45,11 @@ Sammanfattning av resultat: ${JSON.stringify(summary)}`,
       responseSchema: {
         type: Type.OBJECT,
         properties: {
+          riskLevel: {
+            type: Type.STRING,
+            enum: ['Låg', 'Medel', 'Hög'],
+            description: 'Risknivå: Låg, Medel eller Hög.',
+          },
           analysis: {
             type: Type.STRING,
             description: 'Tydlig analys av kapitalscenariot på svenska.',
@@ -55,7 +60,7 @@ Sammanfattning av resultat: ${JSON.stringify(summary)}`,
             description: 'Korta, konkreta rekommendationer på svenska.',
           },
         },
-        required: ['analysis', 'recommendations'],
+        required: ['riskLevel', 'analysis', 'recommendations'],
       },
     },
   });
@@ -69,6 +74,7 @@ Sammanfattning av resultat: ${JSON.stringify(summary)}`,
 
   if (
     !payload ||
+    typeof payload.riskLevel !== 'string' ||
     typeof payload.analysis !== 'string' ||
     !Array.isArray(payload.recommendations)
   ) {
