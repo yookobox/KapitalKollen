@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Bot, RefreshCw, AlertTriangle, CheckCircle, AlertOctagon } from 'lucide-react';
+import { Bot, RefreshCw, AlertTriangle, CheckCircle, AlertOctagon, KeyRound } from 'lucide-react';
 import { SimulationParams, SimulationResult, AIAnalysisResponse } from '../types';
-import { analyzeScenario } from '../services/geminiService';
+import { analyzeScenario, getStoredApiKey, setStoredApiKey } from '../services/geminiService';
 
 interface AIAdvisorProps {
   params: SimulationParams;
@@ -14,8 +14,19 @@ export const AIAdvisor: React.FC<AIAdvisorProps> = ({ params, result }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [apiKeyInput, setApiKeyInput] = useState(() => getStoredApiKey());
+  const [keySaved, setKeySaved] = useState(false);
+
   const currentParamsKey = JSON.stringify(params);
   const isStale = analysis !== null && analyzedKey !== null && analyzedKey !== currentParamsKey;
+
+  const handleSaveApiKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    setStoredApiKey(apiKeyInput);
+    setKeySaved(true);
+    setError(null);
+    setTimeout(() => setKeySaved(false), 2000);
+  };
 
   const handleAnalyze = async () => {
     const requestKey = currentParamsKey;
@@ -62,6 +73,29 @@ export const AIAdvisor: React.FC<AIAdvisorProps> = ({ params, result }) => {
         </span>
         AI Rådgivare
       </h2>
+
+      <form onSubmit={handleSaveApiKey} className="mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
+        <label className="block text-xs font-medium text-slate-600 mb-1.5 flex items-center gap-1.5">
+          <KeyRound size={14} />
+          Gemini API-nyckel (sparas lokalt i din webbläsare)
+        </label>
+        <div className="flex flex-wrap gap-2 items-center">
+          <input
+            type="password"
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+            placeholder="AIza..."
+            className="flex-1 min-w-[180px] bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+          />
+          <button
+            type="submit"
+            className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+          >
+            Spara nyckel
+          </button>
+          {keySaved && <span className="text-xs font-medium text-emerald-700">Sparad</span>}
+        </div>
+      </form>
 
       {error && !loading && (
         <div className="mb-4 p-4 rounded-xl border border-red-200 bg-red-50 text-red-800 flex items-start gap-3">
