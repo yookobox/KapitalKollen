@@ -36,7 +36,7 @@ export const analyzeScenario = async (
   const ai = new GoogleGenAI({ apiKey });
 
   const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     contents: `Analysera detta kapitalscenario på svenska, bedöm risknivån (Låg, Medel eller Hög) och ge konkreta rekommendationer.
 Parametrar: ${JSON.stringify(params)}
 Sammanfattning av resultat: ${JSON.stringify(summary)}`,
